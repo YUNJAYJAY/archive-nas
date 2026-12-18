@@ -77,7 +77,7 @@ spec:
             type: DirectoryOrCreate
         - name: data
           hostPath:
-            path: /home/jayjay/archive-nas/data
+            path: /home/jayjay/monitoring_service/services/archive-nas/data
             type: Directory
         - name: tmp
           emptyDir: {}

@@ -192,12 +192,3 @@ html[data-theme=classic] .loading-track i{top:3px;bottom:3px;width:44px;backgrou
 html[data-theme=classic] .paper-column-resizer:hover:after,html[data-theme=classic] .paper-column-resizer:focus-visible:after,html[data-theme=classic] .resizing-paper-columns .paper-column-resizer:after{background:#fff}
 @media(min-width:721px) and (max-width:1180px){.paper-table .file-row{grid-template-columns:minmax(180px,1fr) 58px 34px}.paper-table .file-row>*:nth-child(2){display:none!important}.paper-column-resizer{display:none}}
 @media(max-width:720px){.paper-table .file-row{grid-template-columns:minmax(0,1fr) 34px}.paper-column-resizer{display:none}}
-
-.register-card{width:min(420px,calc(100% - 32px))}.register-card label+label{margin-top:12px}
-.storage-setup{max-width:620px;padding:22px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
-.storage-setup h2{margin:0;font-size:1rem}.storage-setup>p{margin:6px 0 18px;color:var(--muted);font-size:.74rem}
-.storage-choice{display:flex;align-items:flex-start;gap:10px;margin-top:9px;padding:13px;border:1px solid var(--border);border-radius:8px;cursor:pointer}.storage-choice:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
-.storage-choice input{margin-top:2px}.storage-choice span,.storage-choice strong,.storage-choice small{display:block}.storage-choice strong{font-size:.78rem}.storage-choice small{margin-top:4px;color:var(--muted);font-size:.68rem;overflow-wrap:anywhere}
-.storage-path{display:grid;gap:7px;margin-top:14px;color:var(--muted);font-size:.72rem}.storage-path input{height:40px;padding:0 10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface)}
-.storage-setup .storage-note{margin:12px 0 0;font-size:.68rem}.storage-setup .form-error{margin:8px 0!important}
-html[data-theme=classic] .storage-setup,html[data-theme=classic] .storage-choice,html[data-theme=classic] .storage-path input{border-radius:0}html[data-theme=classic] .storage-choice:has(input:checked){background:#000080;color:#fff}html[data-theme=classic] .storage-choice:has(input:checked) small{color:#fff}

@@ -9,10 +9,9 @@ const { URL } = require("url");
 const PORT = Number(process.env.PORT || 4173);
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
-const DEFAULT_STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || path.join(ROOT, "storage"));
+const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || path.join(ROOT, "storage"));
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, "data"));
-let STORAGE_DIR = null;
-let TRASH_DIR = null;
+const TRASH_DIR = path.join(STORAGE_DIR, ".trash");
 const CACHE_DIR = path.join(DATA_DIR, "cache");
 const DB_FILE = path.join(DATA_DIR, "nas.db");
 const DOCUMENTS_PATH = "Documents";
@@ -27,7 +26,7 @@ const MIME = {
   ".md": "text/markdown; charset=utf-8", ".rtf": "application/rtf", ".doc": "application/msword", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".xls": "application/vnd.ms-excel", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".ppt": "application/vnd.ms-powerpoint", ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   ".odt": "application/vnd.oasis.opendocument.text", ".ods": "application/vnd.oasis.opendocument.spreadsheet", ".odp": "application/vnd.oasis.opendocument.presentation", ".epub": "application/epub+zip",
-  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif",
+  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif", ".svg": "image/svg+xml",
   ".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".aac": "audio/aac",
   ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4v": "video/x-m4v", ".ogv": "video/ogg", ".mkv": "video/x-matroska", ".zip": "application/zip", ".csv": "text/csv; charset=utf-8",
 };
@@ -37,7 +36,7 @@ const VIDEO_EXT = new Set([".mp4", ".webm", ".mov", ".m4v", ".ogv", ".mkv"]);
 const DOCUMENT_EXT = new Set([".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".txt", ".md", ".rtf", ".csv", ".epub"]);
 const pendingMetadata = new Set();
 
-for (const dir of [DATA_DIR, CACHE_DIR]) fs.mkdirSync(dir, { recursive: true });
+for (const dir of [STORAGE_DIR, DATA_DIR, TRASH_DIR, CACHE_DIR]) fs.mkdirSync(dir, { recursive: true });
 const db = new DatabaseSync(DB_FILE);
 db.exec(`
   PRAGMA journal_mode = WAL;
@@ -52,6 +51,10 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS papers (
     file_path TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', authors TEXT NOT NULL DEFAULT '', venue TEXT NOT NULL DEFAULT '',
     year INTEGER, doi TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', memo TEXT NOT NULL DEFAULT '', added_date TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS shares (
+    id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, file_path TEXT NOT NULL, created_at TEXT NOT NULL,
+    download_count INTEGER NOT NULL DEFAULT 0, last_download_at TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_files_kind ON files(kind);
   CREATE INDEX IF NOT EXISTS idx_files_modified ON files(modified_at DESC);
@@ -94,7 +97,6 @@ function preserveExtension(current, requested, isDirectory = false) {
   return extension && !requested.toLowerCase().endsWith(extension.toLowerCase()) ? `${requested.slice(0, 255 - extension.length)}${extension}` : requested;
 }
 function resolveStorage(relative = "", allowTrash = false) {
-  if (!STORAGE_DIR) return null;
   const normalized = allowTrash ? String(relative).replaceAll("\\", "/").replace(/^\/+|\/+$/g, "") : cleanRelative(relative);
   if (normalized === null || (!allowTrash && normalized.startsWith(".trash"))) return null;
   const absolute = path.resolve(STORAGE_DIR, normalized);
@@ -102,7 +104,6 @@ function resolveStorage(relative = "", allowTrash = false) {
   return absolute;
 }
 function assertNoSymlink(absolute, allowMissing = false) {
-  if (!STORAGE_DIR) return false;
   const relative = path.relative(STORAGE_DIR, absolute);
   let cursor = STORAGE_DIR;
   for (const part of relative.split(path.sep).filter(Boolean)) {
@@ -149,7 +150,6 @@ function syncEntry(relative, absolute = resolveStorage(relative)) {
   return row;
 }
 function scanTree(dir = STORAGE_DIR, base = "", limit = { count: 0 }) {
-  if (!dir) return;
   // ponytail: synchronous startup scan is intentionally capped; move to a worker when libraries exceed 50k entries.
   if (limit.count >= 50000) return;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -163,34 +163,22 @@ function scanTree(dir = STORAGE_DIR, base = "", limit = { count: 0 }) {
 }
 
 function scrypt(password, salt) { return crypto.scryptSync(password, salt, 64).toString("hex"); }
-function activateStorage(value, mode = "existing", persist = false) {
-  const candidate = path.resolve(String(value || ""));
-  if (!path.isAbsolute(String(value || "")) || candidate === path.parse(candidate).root) throw new Error("루트가 아닌 절대 경로를 입력하세요.");
-  if (mode === "managed") fs.mkdirSync(candidate, { recursive: true });
-  if (!fs.existsSync(candidate) || !fs.statSync(candidate).isDirectory() || fs.lstatSync(candidate).isSymbolicLink()) throw new Error("사용할 수 있는 디렉터리를 찾지 못했습니다.");
-  fs.accessSync(candidate, fs.constants.R_OK | fs.constants.W_OK);
-  STORAGE_DIR = candidate; TRASH_DIR = path.join(candidate, ".trash"); fs.mkdirSync(TRASH_DIR, { recursive: true });
-  if (persist) {
-    db.prepare("INSERT INTO settings(key,value) VALUES('storage_path',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(candidate);
-    db.prepare("INSERT INTO settings(key,value) VALUES('storage_mode',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(mode);
-  }
-  return candidate;
-}
-function initializeConfiguration() {
+function shareTokenHash(token) { return crypto.createHash("sha256").update(token).digest("hex"); }
+function validShareToken(token) { return /^[A-Za-z0-9_-]{43}$/.test(token); }
+function initializePassword() {
   const current = db.prepare("SELECT value FROM settings WHERE key='password'").get();
   if (current && process.env.NAS_PASSWORD) {
     const [salt, expected] = current.value.split(":"); const next = scrypt(process.env.NAS_PASSWORD, salt);
     if (next !== expected) { db.prepare("UPDATE settings SET value=? WHERE key='password'").run(`${salt}:${next}`); db.prepare("DELETE FROM sessions").run(); }
-  } else if (!current && process.env.NAS_PASSWORD) {
-    const salt = crypto.randomBytes(16).toString("hex");
-    db.prepare("INSERT INTO settings(key,value) VALUES('password',?)").run(`${salt}:${scrypt(process.env.NAS_PASSWORD, salt)}`);
+    return;
   }
-  const storedPath = db.prepare("SELECT value FROM settings WHERE key='storage_path'").get()?.value;
-  const storedMode = db.prepare("SELECT value FROM settings WHERE key='storage_mode'").get()?.value || "existing";
-  if (storedPath) activateStorage(storedPath, storedMode);
-  else if (process.env.NAS_PASSWORD) activateStorage(DEFAULT_STORAGE_DIR, "managed", true);
+  if (current) return;
+  const password = process.env.NAS_PASSWORD || "change-this-password";
+  const salt = crypto.randomBytes(16).toString("hex");
+  db.prepare("INSERT INTO settings(key,value) VALUES('password',?)").run(`${salt}:${scrypt(password, salt)}`);
+  if (!process.env.NAS_PASSWORD) console.warn("WARNING: NAS_PASSWORD is unset; using the temporary default password: change-this-password");
 }
-initializeConfiguration();
+initializePassword();
 function session(req) {
   const token = parseCookies(req).nas_session;
   if (!token) return null;
@@ -204,11 +192,6 @@ function requireAuth(req, res, write = false) {
   if (!current) { json(res, 401, { error: "로그인이 필요합니다." }); return null; }
   if (write && req.headers["x-csrf-token"] !== current.csrf) { json(res, 403, { error: "요청 검증에 실패했습니다." }); return null; }
   return current;
-}
-function createSession(res, payload = {}) {
-  const token = crypto.randomBytes(32).toString("base64url"); const csrf = crypto.randomBytes(24).toString("base64url"); const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-  db.prepare("INSERT INTO sessions(token_hash,csrf,expires_at) VALUES(?,?,?)").run(tokenHash, csrf, Date.now() + SESSION_TTL);
-  return json(res, 200, { ok: true, csrf, storageConfigured: Boolean(STORAGE_DIR), ...payload }, { "Set-Cookie": `nas_session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL / 1000}${process.env.COOKIE_SECURE === "0" ? "" : "; Secure"}` });
 }
 function readJson(req, limit = 1_000_000) {
   return new Promise((resolve, reject) => { const chunks = []; let size = 0; req.on("data", (chunk) => { size += chunk.length; if (size > limit) { reject(new Error("요청이 너무 큽니다.")); req.destroy(); } else chunks.push(chunk); }); req.on("end", () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks)) : {}); } catch { reject(new Error("잘못된 JSON입니다.")); } }); req.on("error", reject); });
@@ -307,42 +290,29 @@ function streamFile(req, res, relative, download = false) {
 }
 
 async function api(req, res, url) {
-  if (url.pathname === "/api/auth/status" && req.method === "GET") { const current = session(req); const registered = Boolean(db.prepare("SELECT 1 FROM settings WHERE key='password'").get()); return json(res, 200, { registered, authenticated: Boolean(current), csrf: current?.csrf || null, name: current ? db.prepare("SELECT value FROM settings WHERE key='account_name'").get()?.value : undefined, storageConfigured: Boolean(STORAGE_DIR), defaultStoragePath: current ? DEFAULT_STORAGE_DIR : undefined }); }
-  if (url.pathname === "/api/auth/register" && req.method === "POST") {
-    if (db.prepare("SELECT 1 FROM settings WHERE key='password'").get()) return json(res, 409, { error: "이미 등록이 완료되었습니다." });
-    const body = await readJson(req); const password = String(body.password || ""); const name = String(body.name || "").trim().slice(0, 60);
-    if (!name) return json(res, 400, { error: "사용자 이름을 입력하세요." });
-    if (password.length < 10) return json(res, 400, { error: "비밀번호는 10자 이상이어야 합니다." });
-    const salt = crypto.randomBytes(16).toString("hex");
-    db.exec("BEGIN");
-    try { db.prepare("INSERT INTO settings(key,value) VALUES('password',?)").run(`${salt}:${scrypt(password, salt)}`); db.prepare("INSERT INTO settings(key,value) VALUES('account_name',?)").run(name); db.exec("COMMIT"); }
-    catch (error) { db.exec("ROLLBACK"); throw error; }
-    return createSession(res, { name });
-  }
+  if (url.pathname === "/api/auth/status" && req.method === "GET") { const current = session(req); return json(res, 200, { authenticated: Boolean(current), csrf: current?.csrf || null }); }
   if (url.pathname === "/api/auth/login" && req.method === "POST") {
     const address = req.socket.remoteAddress || "unknown"; const attempts = loginAttempts.get(address) || { count: 0, resetAt: Date.now() + 15 * 60 * 1000 }; if (attempts.resetAt < Date.now()) { attempts.count = 0; attempts.resetAt = Date.now() + 15 * 60 * 1000; }
     if (attempts.count >= 8) return json(res, 429, { error: "로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요." }, { "Retry-After": String(Math.ceil((attempts.resetAt - Date.now()) / 1000)) });
-    const body = await readJson(req); const stored = db.prepare("SELECT value FROM settings WHERE key='password'").get(); if (!stored) return json(res, 409, { error: "먼저 관리자를 등록하세요." }); const [salt, expected] = stored.value.split(":"); const actual = scrypt(String(body.password || ""), salt);
+    const body = await readJson(req); const stored = db.prepare("SELECT value FROM settings WHERE key='password'").get().value; const [salt, expected] = stored.split(":"); const actual = scrypt(String(body.password || ""), salt);
     if (!crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected))) { attempts.count += 1; loginAttempts.set(address, attempts); return json(res, 401, { error: "비밀번호가 올바르지 않습니다." }); }
     loginAttempts.delete(address);
-    return createSession(res, { name: db.prepare("SELECT value FROM settings WHERE key='account_name'").get()?.value || "My Archive" });
+    const token = crypto.randomBytes(32).toString("base64url"); const csrf = crypto.randomBytes(24).toString("base64url"); const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    db.prepare("INSERT INTO sessions(token_hash,csrf,expires_at) VALUES(?,?,?)").run(tokenHash, csrf, Date.now() + SESSION_TTL);
+    return json(res, 200, { ok: true, csrf }, { "Set-Cookie": `nas_session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL / 1000}${process.env.COOKIE_SECURE === "0" ? "" : "; Secure"}` });
   }
   if (url.pathname === "/api/auth/logout" && req.method === "POST") { const current = requireAuth(req, res, true); if (!current) return; db.prepare("DELETE FROM sessions WHERE token_hash=?").run(current.tokenHash); return json(res, 200, { ok: true }, { "Set-Cookie": "nas_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" }); }
   const write = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method); if (!requireAuth(req, res, write)) return;
 
-  if (url.pathname === "/api/storage/setup" && req.method === "POST") {
-    if (STORAGE_DIR) return json(res, 409, { error: "저장소가 이미 설정되어 있습니다." });
-    const body = await readJson(req); const mode = body.mode === "existing" ? "existing" : body.mode === "managed" ? "managed" : null;
-    if (!mode) return json(res, 400, { error: "저장소 생성 방식을 선택하세요." });
-    const candidate = mode === "managed" ? DEFAULT_STORAGE_DIR : path.resolve(String(body.path || ""));
-    if (mode === "existing" && (!path.isAbsolute(String(body.path || "")) || candidate === ROOT || candidate.startsWith(`${ROOT}${path.sep}`) || ROOT.startsWith(`${candidate}${path.sep}`) || candidate === DATA_DIR || candidate.startsWith(`${DATA_DIR}${path.sep}`))) return json(res, 400, { error: "프로젝트 외부의 안전한 절대 경로를 입력하세요." });
-    try { activateStorage(candidate, mode, true); ensureLibraryLayout(); scanTree(); }
-    catch (error) { return json(res, 400, { error: error.code === "EACCES" ? "해당 경로에 읽기·쓰기 권한이 없습니다." : error.message }); }
-    return json(res, 201, { ok: true, path: STORAGE_DIR });
+  if (url.pathname === "/api/shares" && req.method === "POST") {
+    const body = await readJson(req); const relative = cleanRelative(body.path); const absolute = resolveStorage(relative);
+    if (!relative || !absolute || !fs.existsSync(absolute) || !fs.statSync(absolute).isFile() || !assertNoSymlink(absolute)) return json(res, 404, { error: "공유할 파일을 찾을 수 없습니다." });
+    const token = crypto.randomBytes(32).toString("base64url"); const id = crypto.randomBytes(12).toString("hex");
+    db.prepare("INSERT INTO shares(id,token_hash,file_path,created_at) VALUES(?,?,?,?)").run(id, shareTokenHash(token), relative, iso());
+    return json(res, 201, { id, url: `/s/${token}` });
   }
-  if (!STORAGE_DIR) {
-    if (url.pathname === "/api/files" && req.method === "GET") return json(res, 200, { setupRequired: true, path: "", entries: [], defaultStoragePath: DEFAULT_STORAGE_DIR });
-    return json(res, 409, { error: "먼저 Files에서 저장소를 설정하세요." });
+  if (url.pathname === "/api/shares" && req.method === "DELETE") {
+    const body = await readJson(req); db.prepare("DELETE FROM shares WHERE id=?").run(String(body.id || "")); return json(res, 200, { ok: true });
   }
 
   if (url.pathname === "/api/files" && req.method === "GET") {
@@ -418,16 +388,28 @@ function staticFile(res, pathname) {
   res.writeHead(200, { "Content-Type": MIME[path.extname(absolute).toLowerCase()] || "application/octet-stream", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self'; object-src 'self'; base-uri 'self'; frame-ancestors 'self'" }); fs.createReadStream(absolute).pipe(res);
 }
 
+function publicShare(req, res, url) {
+  if (req.method !== "GET") return send(res, 405, "Method not allowed", { Allow: "GET" });
+  const token = url.pathname.slice(3); if (!validShareToken(token)) return send(res, 404, "Not found");
+  const share = db.prepare("SELECT id,file_path FROM shares WHERE token_hash=?").get(shareTokenHash(token));
+  if (!share) return send(res, 404, "Not found");
+  const absolute = resolveStorage(share.file_path);
+  if (!absolute || !fs.existsSync(absolute) || !fs.statSync(absolute).isFile() || !assertNoSymlink(absolute)) return send(res, 404, "Not found");
+  db.prepare("UPDATE shares SET download_count=download_count+1,last_download_at=? WHERE id=?").run(iso(), share.id);
+  return streamFile(req, res, share.file_path, true);
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   if (url.pathname === "/healthz") return json(res, 200, { status: "ok" });
+  if (url.pathname.startsWith("/s/")) return publicShare(req, res, url);
   if (url.pathname.startsWith("/api/")) return api(req, res, url).catch((error) => { console.error(error); if (!res.headersSent) json(res, error.status || 400, { error: error.message || "요청을 처리하지 못했습니다." }); else res.destroy(); });
   staticFile(res, url.pathname);
 });
 
 if (require.main === module) {
-  if (STORAGE_DIR) setImmediate(() => { try { ensureLibraryLayout(); scanTree(); } catch (error) { console.error("Initial scan failed", error); } });
+  setImmediate(() => { try { ensureLibraryLayout(); scanTree(); } catch (error) { console.error("Initial scan failed", error); } });
   server.listen(PORT, "0.0.0.0", () => console.log(`Archive NAS is running at http://localhost:${PORT}`));
 }
 
-module.exports = { server, cleanRelative, cleanName, resolveStorage, kindFor, decodeMetadata, preserveExtension, isPaperPath };
+module.exports = { cleanRelative, cleanName, resolveStorage, kindFor, decodeMetadata, preserveExtension, isPaperPath, shareTokenHash, validShareToken };

@@ -5,22 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#fafafa">
   <title>Archive — Personal Cloud</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M9 11h14v12H9zm3-3h8v3h-8z' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div id="registerScreen" class="login-screen hidden">
-    <form id="registerForm" class="login-card register-card">
-      <div class="brand-mark">A</div>
-      <div><h1>Archive 시작하기</h1><p>이 NAS를 관리할 첫 사용자를 등록하세요.</p></div>
-      <label>사용자 이름<input id="registerName" autocomplete="name" maxlength="60" placeholder="My Archive" required></label>
-      <label>비밀번호<input id="registerPassword" type="password" autocomplete="new-password" minlength="10" required></label>
-      <label>비밀번호 확인<input id="registerPasswordConfirm" type="password" autocomplete="new-password" minlength="10" required></label>
-      <p id="registerError" class="form-error" role="alert"></p>
-      <button class="button primary wide" type="submit">관리자 등록</button>
-    </form>
-  </div>
-
   <div id="loginScreen" class="login-screen">
     <form id="loginForm" class="login-card">
       <div class="brand-mark">A</div>
@@ -112,6 +100,6 @@
     <iframe id="pdfFrame" title="PDF Viewer"></iframe>
   </div>
 
-  <script src="/app.js" defer></script>
+  <script src="/app.js?v=share1" defer></script>
 </body>
 </html>
