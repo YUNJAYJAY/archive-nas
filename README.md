@@ -43,7 +43,6 @@ STORAGE_DIR=/mnt/archive-nas/storage
 docker compose -p archive-nas -f compose.public.yaml up --build -d
 ```
 
-접속 주소: <https://121.181.81.187:9443>
 
 파일 미리보기 또는 더보기 메뉴에서 `공유 링크`를 만들면 `/s/<token>` 주소가 발급됩니다. 이 주소는 로그인 없이 지정된 단일 파일만 다운로드할 수 있으며, 파일을 이동하거나 삭제하면 더 이상 작동하지 않습니다. 토큰 원문은 데이터베이스에 저장하지 않습니다.
 
